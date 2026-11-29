@@ -119,13 +119,13 @@ Conferido em 23/11/2026 contra a `main` do Back_park (`aed2e5f`): contrato igual
 - A versão da API na Azure só devolve `identificacao` depois do deploy do Back_park com a mudança de 28/11 (merge na `main`). Antes disso o envio funciona, mas a demo mostra "não devolveu identificação".
 - Este serviço lê a câmera diretamente: na Azure, `CAMERA_SOURCE` só funciona com um stream acessível pela internet (RTSP/HTTP); webcam USB não. Por isso ele roda no notebook/PC ao lado da câmera e manda os eventos para a API na Azure. Ainda não há Dockerfile nem deploy deste repositório.
 
-## Demonstração (webcam + placas impressas + API)
-Roteiro completo em [docs/demo.md](docs/demo.md). Resumo:
+## Demonstração com câmera USB
+Passo a passo completo (preparação, montagem, roteiro de apresentação, problemas comuns, plano B sem internet): **[docs/demo.md](docs/demo.md)**. Resumo:
 ```
-.venv\Scripts\python.exe -m experiments.folha_placas --placas SNC1A23,FNX4B56,XYZ9H87   # imprimir as placas cadastradas
-.venv\Scripts\python.exe -m experiments.demo_portaria                                    # webcam -> API -> resposta na tela
+.venv\Scripts\python.exe -m experiments.folha_placas --placas SNC1A23,FNX4B56,PRK7C89,SNC2A24,XYZ9H87   # imprimir as placas cadastradas no site
+.venv\Scripts\python.exe -m experiments.demo_portaria 0 --dshow --largura 1280 --altura 720              # webcam -> API -> resposta na tela
 ```
-A janela mostra cada placa votada e o que a API respondeu (verde autorizado, âmbar cadastrada sem autorização, vermelho não cadastrada); a mesma leitura aparece na tela do vigilante do site, no painel "Leituras da câmera".
+A webcam fica no notebook; o programa lê a placa, envia para a API na Azure e mostra a resposta (verde autorizado, âmbar cadastrada sem autorização, vermelho não cadastrada). A mesma leitura aparece no site, na tela do vigilante, no painel "Leituras da câmera".
 
 ## Políticas
 - **Perda de eventos:** se o backend rejeitar ou ficar indisponível após as tentativas, o evento é logado e **descartado**; não há fila nem banco. O worker continua.

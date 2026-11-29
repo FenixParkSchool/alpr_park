@@ -1,88 +1,263 @@
-# Demonstração: a câmera reconhece placas cadastradas e conversa com a API
+# Guia da demonstração com câmera USB
 
-Sem câmera de rede, a demonstração usa a **webcam do notebook** e **placas impressas**. O caminho é o mesmo do sistema real:
+Como apresentar o reconhecimento de placas do ParkSchool **sem câmera de rede**: uma webcam USB ligada a um notebook lê placas **impressas em papel**, e o sistema publicado (API na Azure + site) diz se a placa está cadastrada.
+
+> Resumo: o notebook faz o papel da "câmera inteligente" da portaria. Ele lê a placa e pergunta ao sistema; o sistema responde quem é. A única diferença para o projeto final é a câmera: hoje uma webcam na mão, no futuro uma câmera de rede fixa no estacionamento.
+
+---
+
+## 1. Como funciona
 
 ```
-webcam -> detector + OCR (este repo) -> votação entre quadros -> POST /eventos-alpr (API na Azure)
-       -> a API procura a placa no cadastro (funcionário, visita/reserva de hoje, visitante)
-       -> responde: autorizado / atenção / não cadastrada
-       -> a janela da demo mostra a resposta; o site do vigilante mostra a leitura em "Leituras da câmera"
+ [placa impressa]                                   NUVEM
+        |                          +--------------------------------------+
+        v                          |  API (Azure)          Banco (Neon)    |
+ [webcam USB] --cabo--> [NOTEBOOK] |  POST /eventos-alpr -> procura a placa|
+                       alpr_park   |  <- "Funcionário: Maria" / "Não       |
+                       (detecta,   |      cadastrada" ...                  |
+                        lê, vota)  |                                       |
+                          |  ^     |  GET /eventos-alpr                    |
+                          |  |     +------------------|-------------------+
+                          v  |                        v
+                  janela da demo:              site, tela do vigilante:
+                  faixa verde/âmbar/vermelha   painel "Leituras da câmera"
 ```
 
-Endereços:
-- API: `https://apit13-tecin-dne5h7gydzbvgzhn.centralus-01.azurewebsites.net` (Azure App Service `apit13-tecin`)
-- Site: `https://front-park.felipesantosten.workers.dev` (Cloudflare Workers), tela do vigilante em `/pages/tela-vigilante.html`
+1. A **webcam** fica ligada no notebook por USB. Ela não fala com a internet: quem lê as imagens é o programa `alpr_park`, rodando no notebook.
+2. O programa **acha a placa** na imagem (detector), **lê os caracteres** (OCR) e junta algumas leituras seguidas da mesma placa (**votação**, ~1 s), para mandar **uma leitura por carro**.
+3. Ele envia a placa para a **API na Azure** (`POST /eventos-alpr`, com a chave `BACKEND_API_KEY`).
+4. A API grava a leitura e **procura a placa no banco**: veículo de funcionário? visita com reserva hoje? visitante sem reserva? Responde com a **situação** e uma mensagem.
+5. A **janela da demo** mostra a resposta na hora (faixa colorida embaixo).
+6. O **site** (tela do vigilante) mostra a mesma leitura no painel "Leituras da câmera" em até 10 s.
 
-## 1. Uma vez, antes do dia
+Quem decide é o **sistema** (cadastro e reservas no banco), não a câmera. Por isso, cadastrar ou apagar um veículo no site muda a resposta da próxima leitura.
 
-1. **Publicar as três mudanças** (Back_park, Front_Park e este repo). A API e o site só passam a identificar a placa depois do deploy:
-   - Back_park: o merge na `main` dispara o deploy na Azure (`.github/workflows/main_apit13-tecin.yml`).
-   - Front_Park: publicar no Cloudflare como o grupo já faz (o repo tem `wrangler.jsonc`; não há workflow de deploy no GitHub).
-   - Conferir: `POST /eventos-alpr` sem chave continua dando 401, e `GET /eventos-alpr` sem login dá 401 (antes dava 401 "Chave de API inválida"; agora pede login).
-2. **Chave da API.** A `ALPR_API_KEY` está cadastrada no App Service e foi **conferida em 28/11/2026** (a chave passou na autenticação da API na Azure). Quem não tiver o valor pede a quem administra a Azure; ele não fica em nenhum arquivo do repositório. No notebook da demo, criar o `.env` a partir do `.env.example`:
-   ```
-   CAMERA_SOURCE=0
-   BACKEND_URL=https://apit13-tecin-dne5h7gydzbvgzhn.centralus-01.azurewebsites.net
-   BACKEND_API_KEY=<o mesmo valor de ALPR_API_KEY>
-   RECOGNITION_MODE=fpo
-   OCR_MIN_CONFIDENCE=0.97
-   ```
-3. **Ambiente e modelos.** `python iniciar.py` cria o `.venv` e instala o lock (e já corrige o OpenCV para ter janela; ver "Problemas"). Os modelos **não vêm no git**: copiar `models/detector.keras` (e `models/ocr_fpo_br.onnx` + `models/ocr_fpo_br_plate_config.yaml`, se for usar o OCR ajustado) do PC do Senac/de casa. O OCR padrão (`cct-s-v2-global-model`) é baixado na 1ª execução, então precisa de internet uma vez.
-4. **Cadastrar no sistema** (pelo site, com login de admin/funcionário), com placas inventadas:
-   | Para mostrar | O que cadastrar | Resposta esperada |
-   |---|---|---|
-   | Funcionário | funcionário ativo + veículo `SNC1A23` | verde, "Funcionário: …" |
-   | Visita do dia | visitante + veículo `FNX4B56` + **reserva para o dia da demo** | verde, "Visita: … · vaga N · horário" |
-   | Visitante sem reserva | visitante + veículo `PRK7C89`, sem reserva | âmbar, "Visitante sem reserva hoje" |
-   | Placa antiga = Mercosul | veículo cadastrado como `SNC2024`, imprimir `SNC2A24` (ou o contrário) | verde: é o mesmo carro |
-   | Desconhecida | nada (`XYZ9H87`) | vermelho, "Placa não cadastrada" |
-   Antes de cadastrar, confira se a placa já não existe: a placa do veículo é única no banco.
-5. **Imprimir as placas** (A4, escala 100% / tamanho real; 2 placas por folha):
-   ```
-   .venv\Scripts\python.exe -m experiments.folha_placas --placas SNC1A23,FNX4B56,PRK7C89,SNC2A24,XYZ9H87
-   ```
-   Saída em `experiments/folha_placas/folha_placas.pdf`. O formato (Mercosul ou antigo) sai do texto da placa.
-
-## 2. No dia
-
-1. Abrir o site, entrar como **vigilante** e deixar a tela do vigilante aberta (o painel "Leituras da câmera" atualiza sozinho a cada 10 s).
-2. No notebook com a webcam:
-   ```
-   .venv\Scripts\python.exe -m experiments.demo_portaria
-   ```
-   (`1 --dshow --largura 1280 --altura 720` se a webcam for outra ou não abrir; `q` sai, `s` salva o quadro.)
-3. Mostrar cada folha para a webcam, de frente, a uns 40–80 cm. A placa precisa ocupar ~10–20% da largura da imagem (o topo da janela mostra os ms por quadro). Em ~1 s a leitura é votada e enviada; a faixa de baixo mostra a resposta da API, e o site recebe a leitura em seguida.
-4. A mesma placa só é reenviada depois de 10 s (`--repetir-apos`), para não repetir enquanto ela continua na frente da câmera.
-
-O que dizer: a câmera só lê e envia a placa; **quem decide é o sistema** (cadastro e reservas no banco). Trocar a webcam por uma câmera de rede não muda nada no resto.
-
-## 3. Problemas comuns
-
-| Sintoma | Causa | O que fazer |
+| Cor na janela | Situação devolvida pela API | Quando |
 |---|---|---|
-| "API recusou a chave" | `BACKEND_API_KEY` diferente da `ALPR_API_KEY` do App Service | copiar de novo o valor (sem espaços nem aspas). Para conferir sem gravar nada: `POST /eventos-alpr` com a chave e corpo `{}`; 400 = chave aceita, 401 = errada |
-| "API sem ALPR_API_KEY configurada" | variável apagada do App Service | cadastrar de novo no portal da Azure e reiniciar o app |
-| "não devolveu identificação" | a API na Azure ainda é a versão antiga | fazer o deploy do Back_park (passo 1.1) |
-| "API fora do ar ou sem rede" | Wi-Fi/proxy, ou a API dormindo | abrir a URL da API no navegador e tentar de novo; a 1ª chamada depois de parada pode levar alguns segundos |
-| `cv2.error ... The function is not implemented` | o `opencv-python-headless` (vem com o fast-plate-ocr) sobrescreveu o OpenCV com janela | `uv pip install --python .venv --reinstall --no-deps opencv-python==5.0.0.93` (o `iniciar.py` já faz) |
-| Câmera não abre | outro programa usando a webcam, ou o driver | fechar Teams/Meet; tentar `--dshow` ou outro índice (`1`) |
-| Lê errado ou não lê | placa longe/perto demais, reflexo, ângulo | aproximar até a placa ocupar ~15% da largura; evitar luz refletindo no papel |
-| A placa lida não aparece no site | a tela do vigilante atualiza a cada 10 s; perfil sem acesso | esperar; entrar como vigilante ou admin |
-| Muitas requisições (429) | limite da API: 300 req / 15 min **por IP**, e no Senac todos saem pelo mesmo IP | fechar abas do site que não estão em uso |
+| Verde, **AUTORIZADO** | `FUNCIONARIO` | veículo de funcionário ativo |
+| Verde, **AUTORIZADO** | `VISITA_HOJE` / `RESERVA_HOJE` | reserva confirmada para hoje com essa placa |
+| Âmbar, **ATENÇÃO** | `VISITANTE_SEM_RESERVA_HOJE` | veículo de visitante cadastrado, sem reserva hoje |
+| Âmbar, **ATENÇÃO** | `FUNCIONARIO_INATIVO` | veículo de funcionário desativado |
+| Vermelho, **NÃO CADASTRADA** | `NAO_CADASTRADO` | placa desconhecida |
+| Cinza, **SEM RESPOSTA** | (erro) | sem internet, chave errada, API fora do ar |
+| Azul, **CONSULTANDO...** | (aguardando) | a pergunta foi enviada e a resposta ainda não chegou |
 
-## 4. Ensaio sem a Azure (opcional)
+A placa antiga e a Mercosul convertida contam como o **mesmo carro** (`ABC1234` = `ABC1C34`).
 
-Dá para ensaiar tudo no próprio notebook, com um banco descartável e sem tocar no Neon:
-1. Criar um Postgres local vazio e aplicar o schema: no Back_park, `npx prisma db init --db postgresql://...` (rodar no PowerShell, a partir de `C:\...`, por causa de um bug de maiúscula da letra do drive).
-2. Subir a API local: `DATABASE_URL=... JWT_SECRET=<32+ caracteres> ALPR_API_KEY=<32+ caracteres> PORT=3099 node dist/server.js` (depois de `npm run build`).
-3. No Front_Park: `VITE_API_BASE_URL=http://localhost:3099 npx vite` e abrir `http://localhost:5173`.
-4. A demo: `--backend-url http://localhost:3099` (e `BACKEND_API_KEY` igual à `ALPR_API_KEY` do passo 2).
-5. Sem webcam, também aceita um arquivo de vídeo: `... demo_portaria video.mp4 --sem-janela` (só terminal).
+Endereços (28/11/2026):
+- API: `https://apit13-tecin-dne5h7gydzbvgzhn.centralus-01.azurewebsites.net` (Azure App Service `apit13-tecin`)
+- Site: `https://front-park.felipesantosten.workers.dev` (Cloudflare Workers); tela do vigilante em `/pages/tela-vigilante.html`
 
-## 5. Depois: câmera de rede no estacionamento
+---
 
-Quando houver uma câmera IP no estacionamento do Senac, o caminho é o **serviço** (`app/main.py`), não esta demo:
-- `CAMERA_SOURCE=rtsp://usuario:senha@ip:554/...` (stream da câmera), `SAMPLE_INTERVAL_SECONDS` entre 0,25 e 0,5.
-- Rodar num PC/mini PC na rede da câmera (ou na Azure, se o stream for acessível pela internet; nesse caso falta Dockerfile e levar os modelos).
-- O serviço manda os mesmos eventos; o site do vigilante mostra as leituras igual.
-- Falta validar com placas reais: distância, ângulo, contraluz, chuva, à noite. O limiar 0.97 foi medido só com papel e luz de escritório.
+## 2. O que precisa
+
+**Equipamento**
+- Notebook com **Windows** e **internet** (Wi-Fi do Senac serve). Sem placa de vídeo especial: roda na CPU (~200 ms por quadro).
+- **Webcam USB.** Testada: Logitech C920e. A webcam embutida do notebook também funciona, com imagem pior.
+- Algo para firmar a webcam (tripé, suporte, ou presa em cima do monitor). Câmera na mão treme e lê pior.
+- **Placas impressas** em A4 (seção 3.6).
+- Opcional: projetor ou segundo monitor, para mostrar a janela da demo e o site lado a lado.
+
+**Acessos**
+- O valor da chave `ALPR_API_KEY` (pedir a quem administra a Azure; ela **não** fica no repositório).
+- Login de **vigilante** no site, para mostrar o painel.
+- Login de **admin** (ou de funcionário) para cadastrar os veículos e a visita da demonstração.
+
+**Software no notebook**
+- Git, Python 3.11 e o `uv` (o `iniciar.py` usa `py -m uv`).
+- Este repositório (`alpr_park`) e os **modelos**, que **não vêm no git** (seção 3.3).
+
+---
+
+## 3. Preparação (uma vez, dias antes)
+
+### 3.1 Baixar e instalar
+```
+git clone https://github.com/FenixParkSchool/alpr_park.git
+cd alpr_park
+python iniciar.py
+```
+O `iniciar.py` cria o `.venv` com Python 3.11, instala as versões do `requirements.lock` e sobe o serviço. Quando aparecer o servidor rodando, pode fechar com Ctrl+C: na demo usamos outro comando (seção 4).
+
+Ele também corrige o OpenCV: o pacote `fast-plate-ocr` instala uma versão **sem janela** (`opencv-python-headless`), que sobrescreve a normal e faz o `cv2.imshow` falhar. Se for instalar à mão, rode depois:
+```
+uv pip install --python .venv --reinstall --no-deps opencv-python==5.0.0.93
+```
+
+### 3.2 Arquivo `.env`
+Copie `.env.example` para `.env` e deixe assim (troque só a chave):
+```
+CAMERA_SOURCE=0
+CAMERA_ID=portaria-1
+BACKEND_URL=https://apit13-tecin-dne5h7gydzbvgzhn.centralus-01.azurewebsites.net
+BACKEND_API_KEY=<valor da ALPR_API_KEY, sem aspas nem espaços>
+RECOGNITION_MODE=fpo
+FPO_MODEL=models/ocr_fpo_br.onnx
+OCR_MIN_CONFIDENCE=0.97
+```
+- `BACKEND_API_KEY` é a senha que a API exige do programa da câmera. O `.env` está no `.gitignore`: **nunca** faça commit dele.
+- `FPO_MODEL=models/ocr_fpo_br.onnx` é o OCR **ajustado com placas brasileiras** (94% no teste do RodoSol). Sem ele, use `FPO_MODEL=cct-s-v2-global-model` (baixado da internet na 1ª vez).
+- `OCR_MIN_CONFIDENCE=0.97`: só aceita leituras com confiança alta. No teste de 18/11 na webcam, com 0.97 nenhuma leitura errada passou; com 0.95, 2% passaram.
+
+### 3.3 Modelos (fora do git)
+Copie do PC do Senac ou de casa para a pasta `models/` do notebook:
+```
+models/detector.keras                      (acha a placa na imagem)
+models/ocr_fpo_br.onnx                     (lê os caracteres; OCR ajustado)
+models/ocr_fpo_br_plate_config.yaml        (configuração do OCR acima; precisa estar ao lado)
+```
+Sem o `detector.keras` a demo não abre. Sem os dois do OCR, use o OCR padrão (seção 3.2).
+
+### 3.4 Testar a câmera (sem a API)
+```
+.venv\Scripts\python.exe -m experiments.webcam_placas 0 --dshow --largura 1280 --altura 720 --fpo-model models/ocr_fpo_br.onnx
+```
+Abre uma janela com a imagem da webcam e caixas em volta das placas. O topo mostra a **largura ideal da placa** em pixels: afaste ou aproxime a folha até a placa entrar nessa faixa. `q` sai.
+- Câmera errada? Troque o `0` por `1` (notebook com webcam embutida + USB: a USB costuma ser a `1`).
+- Não abriu? Tire o `--dshow` ou feche Teams/Meet/Zoom (só um programa usa a webcam por vez).
+- 1280x720 lê melhor (placa maior) a ~5 quadros/s analisados; 640x480 é mais rápido, mas exige a placa mais perto.
+
+### 3.5 Testar a chave (sem gravar nada)
+No PowerShell:
+```
+$k = "<valor da chave>"
+try { Invoke-RestMethod -Method Post -Uri "https://apit13-tecin-dne5h7gydzbvgzhn.centralus-01.azurewebsites.net/eventos-alpr" -Headers @{ "X-API-Key" = $k } -ContentType "application/json" -Body "{}" } catch { $_.Exception.Response.StatusCode.value__ }
+```
+- **400**: chave **certa** (a API recusou só o corpo vazio, de propósito; nada é gravado).
+- **401**: chave errada.
+- **503**: o servidor está sem `ALPR_API_KEY` configurada.
+
+A chave foi conferida assim em 28/11/2026 (400 com a chave certa, 401 com uma letra trocada).
+
+### 3.6 Cadastrar as placas no sistema e imprimir
+Pelo site, com login de admin/funcionário, cadastre placas **inventadas** (confira antes se não existem: a placa do veículo é única). Sugestão:
+
+| Para mostrar | Cadastrar no site | Placa impressa | Resposta esperada |
+|---|---|---|---|
+| Funcionário | funcionário ativo + veículo `SNC1A23` | `SNC1A23` | verde: "Funcionário: Nome · modelo cor" |
+| Visita do dia | visitante + veículo `FNX4B56` + **reserva para o dia da apresentação** | `FNX4B56` | verde: "Visita: Nome · vaga N · horário" |
+| Visitante sem reserva | visitante + veículo `PRK7C89`, sem reserva | `PRK7C89` | âmbar: "Visitante sem reserva hoje" |
+| Antiga = Mercosul | veículo de funcionário `SNC2024` | `SNC2A24` | verde: o sistema entende que é o mesmo carro |
+| Desconhecida | nada | `XYZ9H87` | vermelho: "Placa não cadastrada" |
+
+Gerar as folhas (2 placas por A4; o formato Mercosul ou antigo sai do texto):
+```
+.venv\Scripts\python.exe -m experiments.folha_placas --placas SNC1A23,FNX4B56,PRK7C89,SNC2A24,XYZ9H87
+```
+Imprima `experiments/folha_placas/folha_placas.pdf` em **tamanho real / escala 100%**, sem "ajustar à página". Papel fosco reflete menos luz que papel brilhante.
+
+A reserva da visita vale **só no dia** cadastrado (fuso de São Paulo). Se a apresentação mudar de data, atualize a reserva.
+
+### 3.7 Ensaio completo
+Faça pelo menos um ensaio no mesmo lugar e com a mesma luz da apresentação, seguindo a seção 4. Cada placa mostrada grava uma leitura de verdade no banco (tabela `evento_alpr`): é esperado e não atrapalha o sistema.
+
+---
+
+## 4. No dia
+
+### 4.1 Montagem (10 min)
+1. Ligue a webcam no notebook e firme-a apontando para onde a pessoa vai segurar a folha, **de frente**, na altura da placa.
+2. Luz: evite janela ou lâmpada **atrás** da folha (contraluz) e reflexo direto no papel.
+3. Conecte à internet e abra o site: entre como **vigilante** e deixe a tela do vigilante aberta (painel "Leituras da câmera" à direita).
+4. Abra o PowerShell na pasta `alpr_park` e rode:
+   ```
+   .venv\Scripts\python.exe -m experiments.demo_portaria 0 --dshow --largura 1280 --altura 720
+   ```
+   Na 1ª vez, os modelos levam até ~1 min para carregar. Abre a janela "ParkSchool - portaria".
+5. Se tiver projetor: janela da demo de um lado e site do vigilante do outro.
+
+### 4.2 Mostrando as placas
+- Segure a folha **parada**, de frente, a ~40-80 cm da webcam. A placa deve ocupar ~15-30% da largura da imagem (no teste de 18/11, leituras certas com a placa entre ~130 e ~370 px de largura em 1280x720).
+- Uma **caixa branca** com o texto aparece em volta da placa quando ela é lida. Depois de ~3 leituras (~1 s), a placa é **enviada** e a faixa de baixo fica **azul** ("consultando..."), depois verde, âmbar ou vermelha com a resposta. O histórico das últimas fica logo acima.
+- Em até 10 s a leitura aparece no **site**, no painel "Leituras da câmera", com um aviso no canto.
+- A **mesma placa** só é enviada de novo depois de **10 s** (`--repetir-apos`), para não repetir enquanto a folha continua na frente da câmera. Para mostrar de novo, tire a folha e espere.
+- Teclas: `s` salva o quadro em `experiments/webcam/`; `q`, Esc ou o X da janela fecham.
+
+### 4.3 Roteiro sugerido (5 min)
+1. **Contexto**: a portaria hoje confere tudo na mão; a ideia é a câmera ler a placa e o sistema dizer quem é.
+2. **Funcionário** (`SNC1A23`): verde, com nome e carro. Mostre que chegou no site.
+3. **Visita do dia** (`FNX4B56`): verde, com a vaga e o horário da reserva feita pelo site.
+4. **Visitante sem reserva** (`PRK7C89`): âmbar. A câmera não barra ninguém: avisa o vigilante, que decide.
+5. **Placa antiga** (`SNC2A24` impressa, `SNC2024` cadastrada): o sistema entende a conversão para Mercosul.
+6. **Desconhecida** (`XYZ9H87`): vermelho.
+7. **Ao vivo**: cadastre no site o veículo da placa desconhecida e mostre a folha de novo (depois de 10 s): agora fica verde. Prova que a resposta vem do banco, não da câmera.
+8. **Futuro**: com uma câmera de rede no estacionamento, o mesmo programa roda sozinho, sem janela (seção 7).
+
+---
+
+## 5. Problemas comuns
+
+| Sintoma | Causa provável | O que fazer |
+|---|---|---|
+| A janela não abre: `cv2.error ... The function is not implemented` | OpenCV sem janela (o headless sobrescreveu) | `uv pip install --python .venv --reinstall --no-deps opencv-python==5.0.0.93` |
+| `Configure BACKEND_API_KEY no .env` | `.env` ausente ou sem a chave | seção 3.2 |
+| Erro ao carregar `models/detector.keras` | modelos não copiados | seção 3.3 |
+| Imagem preta ou câmera errada | índice errado ou webcam em uso | trocar `0` por `1`; fechar Teams/Meet/Zoom; tirar/pôr `--dshow` |
+| Nenhuma caixa aparece | placa longe, torta ou com reflexo | aproximar, ficar de frente, mudar a luz |
+| A caixa aparece, mas nada é enviado | leitura com confiança < 0.97 ou fora do formato | segurar parado e mais perto; conferir se a impressão saiu nítida |
+| Cinza: "API recusou a chave" | `BACKEND_API_KEY` diferente da `ALPR_API_KEY` | copiar de novo e testar (seção 3.5) |
+| Cinza: "API sem ALPR_API_KEY configurada" | variável apagada do App Service | cadastrar de novo no portal da Azure |
+| Cinza: "API fora do ar ou sem rede" | internet, proxy, API reiniciando | abrir a URL da API no navegador; tentar de novo (a 1ª chamada depois de parada pode demorar) |
+| Cinza: "não devolveu identificação" | API publicada é anterior a 28/11 | publicar a `main` do Back_park |
+| Verde/vermelho "errado" | cadastro diferente do esperado | conferir no site a placa, o funcionário (ativo?) e a **data** da reserva |
+| A leitura não aparece no site | o painel atualiza a cada 10 s; perfil sem acesso | esperar; entrar como vigilante ou admin |
+| Site diz "Leituras da câmera indisponíveis" | API antiga, ou erro de permissão | conferir o deploy do Back_park e o perfil |
+| "Muitas tentativas" (429) | limite da API: 300 req / 15 min **por IP**; no Senac todos saem pelo mesmo IP | fechar abas do site sem uso; esperar alguns minutos |
+
+---
+
+## 6. Plano B: sem internet ou com a API fora do ar
+
+Tudo pode rodar **no próprio notebook**, com um banco descartável, sem tocar no banco real:
+1. Instale o PostgreSQL e o Node 24. No Back_park: `npm install`, `npm run build`.
+2. Crie um banco vazio `park_demo` (pgAdmin ou `createdb -U postgres park_demo`) e aplique o schema, no PowerShell, dentro de `C:\...\Back_park` (a CLI do Prisma falha se o caminho começar com `c:` minúsculo):
+   ```
+   $env:DATABASE_URL = "postgresql://postgres:<senha do postgres>@localhost:5432/park_demo"
+   npx prisma db init --db $env:DATABASE_URL
+   ```
+3. Suba a API local (mesmo PowerShell):
+   ```
+   $env:JWT_SECRET = "<32+ caracteres quaisquer>"; $env:ALPR_API_KEY = "<32+ caracteres quaisquer>"; $env:PORT = "3099"
+   node dist/server.js
+   ```
+4. Site local, em outro PowerShell, no Front_Park: `$env:VITE_API_BASE_URL = "http://localhost:3099"; npx vite` e abra `http://localhost:5173`.
+5. Demo: `... demo_portaria 0 --dshow --largura 1280 --altura 720 --backend-url http://localhost:3099`, com `BACKEND_API_KEY` igual à `ALPR_API_KEY` do passo 3.
+6. O banco local começa **vazio**:
+   - tipos de usuário: `npm run rbac:init` no Back_park (com o `$env:DATABASE_URL` local);
+   - usuários: cadastre duas contas pelo site local (uma será admin, outra vigilante) e, como ainda não há admin para aprovar, ajuste no banco (pgAdmin ou `psql`):
+     ```sql
+     UPDATE usuario SET "statusCadastro" = 'APROVADO',
+       id_tipo_usuario = (SELECT id_tipo_usuario FROM tipo_usuario WHERE tipo_usuario = 'ADMIN')
+     WHERE email = '<email do admin>';
+     UPDATE usuario SET "statusCadastro" = 'APROVADO',
+       id_tipo_usuario = (SELECT id_tipo_usuario FROM tipo_usuario WHERE tipo_usuario = 'VIGILANTE')
+     WHERE email = '<email do vigilante>';
+     ```
+   - depois, com o admin, cadastre os veículos e a visita como na seção 3.6.
+
+Sem webcam, a demo também aceita um **vídeo**: `... demo_portaria video.mp4` (com janela) ou `... demo_portaria video.mp4 --sem-janela` (só terminal). Vale gravar um vídeo das placas no ensaio, como reserva.
+
+Em 28/11/2026 esse caminho foi testado inteiro em casa: API local + banco descartável + site local + demo com um vídeo das placas impressas. As 6 placas foram lidas e classificadas certo, e o painel do site atualizou sozinho.
+
+---
+
+## 7. Demo × projeto final
+
+| | Demonstração (hoje) | Projeto final (câmera de rede) |
+|---|---|---|
+| Câmera | webcam USB no notebook | câmera IP fixa na entrada do estacionamento |
+| Programa | `experiments.demo_portaria` (com janela) | serviço `app.main` (sem janela, roda o tempo todo; `/health/ready` mostra os contadores) |
+| Fonte de vídeo | `0` (webcam) | `CAMERA_SOURCE=rtsp://usuario:senha@ip:554/...` |
+| Onde roda | notebook da apresentação | PC/mini PC na rede da câmera, ou na Azure se o stream for acessível pela internet (falta Dockerfile e levar os modelos) |
+| Placas | papel, fonte não oficial | reais: falta medir distância, ângulo, contraluz, chuva, noite |
+| API e site | os mesmos | os mesmos |
+
+O serviço manda os mesmos eventos que a demo: a API e o site não mudam quando a câmera de rede chegar. O que muda é a fonte de vídeo, os limiares (medidos de novo com placas reais) e onde o programa roda.
+
+---
+
+## 8. Depois da apresentação
+- Os veículos, visitantes e reservas de demonstração são dados inventados no banco real: apague pelo site se não forem mais usados.
+- As leituras ficam na tabela `evento_alpr` (o site mostra só as últimas). A API não tem rota para apagar; se quiser limpar, peça a quem administra o banco.
+- Os quadros salvos com `s` ficam em `experiments/webcam/` (fora do git).

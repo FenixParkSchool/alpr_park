@@ -1,6 +1,6 @@
 # Contexto do projeto: Microserviço ALPR (reconhecimento de placas)
 
-> Arquivo de handoff para outra conversa do Claude. Descreve o que já foi construído, as decisões tomadas e o que falta. Baseado no estado dos arquivos do repositório até 06/11/2026 (seção 8 resume o que mudou nesta data). Os testes citados existem; a contagem de testes passando está na seção 8 e foi reportada pela execução do usuário/agente, não reverificada aqui. **Para retomar, ler as últimas seções: a mais recente é a 26 (28/11/2026).**
+> Arquivo de handoff para outra conversa do Claude. Descreve o que já foi construído, as decisões tomadas e o que falta. Baseado no estado dos arquivos do repositório até 06/11/2026 (seção 8 resume o que mudou nesta data). Os testes citados existem; a contagem de testes passando está na seção 8 e foi reportada pela execução do usuário/agente, não reverificada aqui. **Para retomar, ler as últimas seções: a mais recente é a 27 (28/11/2026, noite).**
 
 ## 1. Objetivo e fronteira
 
@@ -686,3 +686,16 @@ Escrito em 13/11/2026. Estado: o serviço já usa o OCR pronto **fast-plate-ocr 
 2. No notebook da demo: `.env` com `BACKEND_URL` da Azure e `BACKEND_API_KEY` (valor já conferido), `RECOGNITION_MODE=fpo`, `OCR_MIN_CONFIDENCE=0.97`, modelos em `models/`, `python iniciar.py`.
 3. Cadastrar pelo site os veículos/visita da tabela do `docs/demo.md`, imprimir as placas e ensaiar com a webcam.
 4. Rodar `tests/integration/test_backend_real.py` contra a Azure (grava `teste-e2e-*` no Neon; apagar depois, só com autorização).
+
+
+## 27. Registro de 28/11/2026 (noite): publicação, bug de sessão do vigilante e guia da demo
+**Publicado**: o usuário mergeou os PRs `feat/alpr-placas-cadastradas` (Back_park #86, Front_Park #56, alpr_park #1). Commits só com a identidade dele, sem a linha de coautoria do Claude (pedido explícito). O deploy do Back_park na Azure levou ~10 min (o workflow roda `npm install`, build e `npm test` contra o Neon antes de publicar); às 23:53 `GET /eventos-alpr` sem login já respondia 401 "Token não fornecido" (rota nova no ar).
+
+**Bug: o vigilante era deslogado ao abrir a tela** (causado pelo painel novo)
+- O site foi publicado antes da API. O painel "Leituras da câmera" chamava `GET /eventos-alpr`; a API antiga só tinha o POST com chave e respondia 401 "Chave de API inválida"; o `api.js` do Front_Park trata **todo** 401 como sessão expirada (`parkschool:session-expired`) e deslogava.
+- Correção (Front_Park `fix/painel-alpr-sessao`, PR #57, mergeado; o usuário confirmou que funcionou): `api()` ganhou a opção `expireSessionOn401` (padrão `true`); o painel usa `false` e, com 401/403/404, mostra "indisponível" e para de consultar. Sessão vencida de verdade continua sendo pega pelas outras chamadas da tela. Teste novo em `tests/login.test.js`; `npm test` 25/29 (as 4 falhas já existiam).
+- Lição: num painel acessório, um erro da própria rota não pode derrubar a sessão; e publicar o backend **antes** do front quando o front depende de rota nova.
+
+**Guia da demonstração com câmera USB**: `docs/demo.md` reescrito como guia passo a passo (como funciona, o que precisa, preparação com `.env`/modelos/teste da câmera/teste da chave sem gravar, cadastro e impressão das placas, montagem no dia, roteiro de 5 min, problemas comuns, plano B local sem internet, demo × projeto final com câmera de rede, limpeza depois). Comando recomendado (igual ao teste de 18/11 com a C920e): `demo_portaria 0 --dshow --largura 1280 --altura 720`, com `FPO_MODEL=models/ocr_fpo_br.onnx` e `OCR_MIN_CONFIDENCE=0.97` no `.env`.
+
+**Ainda não feito**: a demo com webcam contra a Azure (nenhuma webcam nesta máquina; o caminho completo só foi testado com vídeo e API local) e o ensaio no local da apresentação.
