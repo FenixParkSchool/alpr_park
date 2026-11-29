@@ -50,14 +50,42 @@ def test_envia_com_header_e_rota():
         return httpx.Response(201, json={"duplicado": False})
 
     c, _ = _client(handler)
-    assert c.send(_event()) is False
+    assert c.send(_event()).duplicado is False
     assert vistos[0].url.path == "/eventos-alpr"
     assert vistos[0].headers["X-API-Key"] == KEY
 
 
 def test_200_duplicado():
     c, _ = _client(lambda r: httpx.Response(200, json={"duplicado": True}))
-    assert c.send(_event()) is True
+    assert c.send(_event()).duplicado is True
+
+
+def test_le_a_identificacao_da_placa():
+    corpo = {
+        "duplicado": False,
+        "identificacao": {
+            "placa": "ABC1D23", "situacao": "FUNCIONARIO", "autorizado": True,
+            "mensagem": "Funcionário: Maria · Onix prata", "pessoa": "Maria Oliveira",
+            "veiculo": {"modelo": "Onix"},  # campo a mais: ignorado
+        },
+    }
+    c, _ = _client(lambda r: httpx.Response(201, json=corpo))
+    ident = c.send(_event()).identificacao
+    assert ident.situacao == "FUNCIONARIO" and ident.autorizado is True and ident.cadastrada
+    assert ident.mensagem.startswith("Funcionário")
+
+
+@pytest.mark.parametrize("corpo", [{}, {"duplicado": False}, {"identificacao": {"sem": "situacao"}}, [1, 2]])
+def test_backend_sem_identificacao_valida_nao_quebra(corpo):
+    # backend antigo (só "duplicado") ou identificação em formato inesperado: o envio vale igual
+    c, _ = _client(lambda r: httpx.Response(201, json=corpo))
+    resposta = c.send(_event())
+    assert resposta.identificacao is None and resposta.duplicado is False
+
+
+def test_201_sem_corpo_json():
+    c, _ = _client(lambda r: httpx.Response(201, text=""))
+    assert c.send(_event()).identificacao is None
 
 
 def test_retry_em_5xx_reusa_event_id_e_depois_sucesso():

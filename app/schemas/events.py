@@ -1,7 +1,7 @@
 import re
 import uuid
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
 
 from app.schemas.recognition import PlateObservation
@@ -39,3 +39,45 @@ class PlateEvent(BaseModel):
         # by_alias -> camelCase; mode="json" -> datetime vira string ISO 8601 (UTC sai com "Z")
         # O bbox não existe aqui de propósito: o backend rejeita campo extra com 400.
         return self.model_dump(by_alias=True, mode="json")
+
+
+class Identificacao(BaseModel):
+    """O que o backend sabe da placa (campo `identificacao` da resposta do POST /eventos-alpr).
+
+    Quem decide é o backend (cadastro, reservas). Aqui só lemos e mostramos; `extra="ignore"`
+    deixa o backend acrescentar campos (veiculo, reserva...) sem quebrar este serviço.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    placa: str = ""
+    # FUNCIONARIO, FUNCIONARIO_INATIVO, VISITA_HOJE, RESERVA_HOJE, VISITANTE_SEM_RESERVA_HOJE, NAO_CADASTRADO
+    situacao: str
+    autorizado: bool = False
+    mensagem: str = ""
+    pessoa: str | None = None
+
+    @property
+    def cadastrada(self) -> bool:
+        return self.situacao != "NAO_CADASTRADO"
+
+
+class RespostaBackend(BaseModel):
+    """Resposta 200/201 do POST /eventos-alpr."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    duplicado: bool = False
+    # None = backend sem identificação (versão antiga) ou identificação em formato inesperado
+    identificacao: Identificacao | None = None
+
+    @classmethod
+    def from_json(cls, data: object) -> "RespostaBackend":
+        if not isinstance(data, dict):
+            return cls()
+        duplicado = bool(data.get("duplicado", False))
+        try:
+            ident = Identificacao.model_validate(data["identificacao"]) if data.get("identificacao") else None
+        except ValidationError:
+            ident = None  # o evento foi aceito; só não dá para mostrar a identificação
+        return cls(duplicado=duplicado, identificacao=ident)

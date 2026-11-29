@@ -32,6 +32,7 @@ class AlprWorker:
         self.duplicates = 0
         self.send_failures = 0
         self.invalid_plates = 0
+        self.registered_plates = 0  # o backend encontrou a placa no cadastro
 
     @property
     def running(self) -> bool:
@@ -86,10 +87,17 @@ class AlprWorker:
             return
         try:
             event = PlateEvent.from_observation(obs)
-            if self._client.send(event):
+            resposta = self._client.send(event)
+            if resposta.duplicado:
                 self.duplicates += 1
             else:
                 self.events_sent += 1
+            ident = resposta.identificacao
+            if ident is not None:
+                if ident.cadastrada:
+                    self.registered_plates += 1
+                # só o final da placa no log (política: placa completa não vai para o log)
+                log.info("Placa ****%s: %s (autorizado=%s)", plate.text[-3:], ident.situacao, ident.autorizado)
         except (BackendRejected, BackendUnavailable) as exc:
             self.send_failures += 1
             log.warning("Evento perdido (%s): %s", type(exc).__name__, str(exc)[:100])

@@ -13,6 +13,16 @@ def rodar_comando(comando):
         print(f"\n[ERRO] Falha ao executar: {comando}")
         sys.exit(1)
 
+def garantir_opencv_com_janela():
+    """O fast-plate-ocr instala o opencv-python-headless, que divide a pasta cv2 com o opencv-python.
+    Se o headless for instalado por último, cv2.imshow falha (demo e webcam_placas sem janela).
+    Reinstalar o opencv-python (mesma versão do lock, sem dependências) deixa a versão com janela."""
+    with open("requirements.lock", encoding="utf-8") as f:
+        pino = next((linha.strip() for linha in f if linha.startswith("opencv-python==")), None)
+    if pino:
+        rodar_comando(f"py -m uv pip install --python .venv --reinstall --no-deps {pino}")
+
+
 def main():
     print("=== Configurando o Microserviço ALPR ===\n")
 
@@ -27,6 +37,7 @@ def main():
     print("[2/3] Verificando dependências...")
     if os.path.exists("requirements.lock"):
         rodar_comando("py -m uv pip sync requirements.lock --python .venv")
+        garantir_opencv_com_janela()
     elif os.path.exists("requirements-dev.txt"):
         rodar_comando("py -m uv pip install -r requirements-dev.txt --python .venv")
         print("\nGerando arquivo requirements.lock atualizado...")

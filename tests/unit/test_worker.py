@@ -72,6 +72,22 @@ def test_envio_feliz():
     assert w.last_error is None
 
 
+def test_placa_cadastrada_contada():
+    corpo = {"duplicado": False, "identificacao": {"situacao": "VISITA_HOJE", "autorizado": True}}
+    w = AlprWorker(FakeCamera(1), make_pipeline(), make_client(lambda r: httpx.Response(201, json=corpo)))
+    w.start()
+    wait_done(w)
+    assert w.events_sent == 1 and w.registered_plates == 1
+
+
+def test_placa_nao_cadastrada_nao_conta():
+    corpo = {"duplicado": False, "identificacao": {"situacao": "NAO_CADASTRADO", "autorizado": False}}
+    w = AlprWorker(FakeCamera(1), make_pipeline(), make_client(lambda r: httpx.Response(201, json=corpo)))
+    w.start()
+    wait_done(w)
+    assert w.events_sent == 1 and w.registered_plates == 0
+
+
 def test_duplicado_do_backend_contado():
     w = AlprWorker(FakeCamera(1), make_pipeline(),
                    make_client(lambda r: httpx.Response(200, json={"duplicado": True})))

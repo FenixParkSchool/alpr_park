@@ -4,6 +4,8 @@ Lê frames de uma câmera USB (ou de um vídeo gravado, para testes), detecta a 
 ao backend (`POST {BACKEND_URL}/eventos-alpr`). Hoje o detector e o OCR são **fakes**
 por padrão (`RECOGNITION_MODE=fake`). Com `RECOGNITION_MODE=fpo` (**recomendado**) usa o nosso detector (`models/detector.keras`) + o OCR pronto fast-plate-ocr. Com `RECOGNITION_MODE=tf` usa os modelos Keras próprios de `models/` (treino e avaliação: [docs/senac.md](docs/senac.md)).
 
+O backend responde cada evento com a **identificação da placa** no cadastro (funcionário, visita de hoje, não cadastrada...); ver "Contrato com o backend". Para apresentar sem câmera de rede, há uma demonstração com webcam e placas impressas: [docs/demo.md](docs/demo.md).
+
 ## Rodar
 ```
 python -m venv .venv
@@ -12,6 +14,8 @@ copy .env.example .env                              # preencha BACKEND_API_KEY (
 .venv\Scripts\python iniciar.py
 ```
 Testes: `.venv\Scripts\python -m pytest tests/unit -q`
+
+OpenCV: o `fast-plate-ocr` instala o `opencv-python-headless`, que sobrescreve o `opencv-python` (mesma pasta `cv2`) e deixa o `cv2.imshow` sem janela. O `iniciar.py` já corrige isso; se instalar à mão: `uv pip install --python .venv --reinstall --no-deps opencv-python==5.0.0.93` (versão do `requirements.lock`).
 
 ## Configuração (`.env`)
 | Variável | Padrão | Significado |
@@ -95,19 +99,33 @@ Folha impressa na mão, luz do laboratório, 1280x720, ~7,5 min (~2 660 quadros,
 
 ## Health
 - `GET /health/live`: o processo está de pé.
-- `GET /health/ready`: 200 com contadores (`frames`, `events_sent`, `duplicates`, `send_failures`, `invalid_plates`); 503 se a câmera não abriu ou o worker parou.
+- `GET /health/ready`: 200 com contadores (`frames`, `events_sent`, `duplicates`, `send_failures`, `invalid_plates`, `registered_plates`); 503 se a câmera não abriu ou o worker parou.
 
 ## Contrato com o backend
 Body JSON camelCase e estrito (campo extra = 400): `eventId`, `cameraId`, `plateText`, `detectionConfidence`, `ocrConfidence`, `capturedAt` (ISO 8601 com offset).
 Idempotência por `eventId`: 201 novo, 200 `duplicado:true`, 409 corrida (reenvia).
 Reenvia em rede/timeout/409/429/5xx (429 respeita `Retry-After`, teto de 30s); não reenvia em 400/401/503.
 
+**Resposta com a identificação da placa** (Back_park de 28/11/2026 em diante): o 200/201 traz também `identificacao`, calculada pelo backend a partir do cadastro:
+`situacao` (`FUNCIONARIO`, `FUNCIONARIO_INATIVO`, `VISITA_HOJE`, `RESERVA_HOJE`, `VISITANTE_SEM_RESERVA_HOJE`, `NAO_CADASTRADO`), `autorizado`, `mensagem` (texto pronto para a portaria), `pessoa`, `veiculo`, `reserva`.
+A placa antiga e a Mercosul convertida são o mesmo veículo (`ABC1234` = `ABC1C34`). Quem decide é o backend; este serviço só lê (`RespostaBackend` em `app/schemas/events.py`), conta em `registered_plates` e mostra na demo. Backend antigo, sem `identificacao`, continua funcionando.
+
 Conferido em 23/11/2026 contra a `main` do Back_park (`aed2e5f`): contrato igual; os middlewares novos (helmet, CORS, `originGuard`) não barram o serviço, porque o httpx não manda `Origin`. O limite global de 300 req/15 min por IP vale também para `/eventos-alpr`.
 
-### Backend na Azure (antes de apontar `BACKEND_URL` para lá)
-- `ALPR_API_KEY` precisa estar nas **variáveis de ambiente do App Service** (portal da Azure). O secret do GitHub só vale no build/teste do Actions; sem a variável no App Service, `/eventos-alpr` responde 503. `BACKEND_API_KEY` daqui = o mesmo valor.
-- Em 23/11/2026 nenhum dos hosts `api-t13-tecinfo`, `api-t13-teste`, `apit13-tecin`, `apit13teste` `.azurewebsites.net` resolvia no DNS (nem pelo 8.8.8.8). Pegar a URL real no portal (pode ter o sufixo único, `<app>-<hash>.<região>-01.azurewebsites.net`).
-- Este serviço lê a câmera diretamente: na Azure, `CAMERA_SOURCE` só funciona com um stream acessível pela internet (RTSP/HTTP); webcam USB não. Ainda não há Dockerfile nem deploy deste repositório.
+### Backend na Azure
+- URL da API: `https://apit13-tecin-dne5h7gydzbvgzhn.centralus-01.azurewebsites.net` (App Service `apit13-tecin`, Central US; deploy a cada push na `main` do Back_park). O site do vigilante fica em `https://front-park.felipesantosten.workers.dev` (Cloudflare Workers).
+- `ALPR_API_KEY` **cadastrada e conferida** no App Service (28/11/2026): sem chave a API responde 401 (e não 503), e com a chave correta passa da autenticação. O valor vai em `BACKEND_API_KEY` no `.env` daqui; **nunca** em arquivo versionado (o `.env` está no `.gitignore`). Quem não tiver o valor pede a quem administra a Azure.
+- Como conferir uma chave **sem gravar nada no banco**: `POST /eventos-alpr` com a chave no `X-API-Key` e corpo `{}`. 400 (erros de validação do corpo) = chave aceita; 401 = chave errada; 503 = servidor sem `ALPR_API_KEY`. A chave é checada antes do corpo.
+- A versão da API na Azure só devolve `identificacao` depois do deploy do Back_park com a mudança de 28/11 (merge na `main`). Antes disso o envio funciona, mas a demo mostra "não devolveu identificação".
+- Este serviço lê a câmera diretamente: na Azure, `CAMERA_SOURCE` só funciona com um stream acessível pela internet (RTSP/HTTP); webcam USB não. Por isso ele roda no notebook/PC ao lado da câmera e manda os eventos para a API na Azure. Ainda não há Dockerfile nem deploy deste repositório.
+
+## Demonstração (webcam + placas impressas + API)
+Roteiro completo em [docs/demo.md](docs/demo.md). Resumo:
+```
+.venv\Scripts\python.exe -m experiments.folha_placas --placas SNC1A23,FNX4B56,XYZ9H87   # imprimir as placas cadastradas
+.venv\Scripts\python.exe -m experiments.demo_portaria                                    # webcam -> API -> resposta na tela
+```
+A janela mostra cada placa votada e o que a API respondeu (verde autorizado, âmbar cadastrada sem autorização, vermelho não cadastrada); a mesma leitura aparece na tela do vigilante do site, no painel "Leituras da câmera".
 
 ## Políticas
 - **Perda de eventos:** se o backend rejeitar ou ficar indisponível após as tentativas, o evento é logado e **descartado**; não há fila nem banco. O worker continua.

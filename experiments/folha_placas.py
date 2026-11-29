@@ -21,6 +21,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from app.recognition.plate_format import normalize_plate
+
 SAIDA = Path("experiments/folha_placas")
 FONTE = r"C:\Windows\Fonts\bahnschrift.ttf"
 DPI = 300
@@ -40,6 +42,17 @@ def texto_aleatorio(rng: random.Random, mercosul: bool) -> str:
     if mercosul:
         return f"{letras}{rng.randint(0, 9)}{rng.choice(string.ascii_uppercase)}{rng.randint(0, 99):02d}"
     return f"{letras}{rng.randint(0, 9999):04d}"
+
+
+def placas_do_texto(texto: str) -> list[tuple[str, bool]]:
+    """'SNC1A23, abc-1234' -> [('SNC1A23', True), ('ABC1234', False)] (True = Mercosul)."""
+    placas = []
+    for parte in texto.split(","):
+        placa = normalize_plate(parte.strip())
+        if not placa.is_valid:
+            raise argparse.ArgumentTypeError(f"placa fora do formato ABC1234 / ABC1D23: {parte.strip()!r}")
+        placas.append((placa.text, placa.format == "mercosul"))
+    return placas
 
 
 def fonte(variacao: str, tamanho: int) -> ImageFont.FreeTypeFont:
@@ -107,6 +120,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--folhas", type=int, default=2, help="páginas A4 (2 = frente e verso)")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--placas", type=placas_do_texto, help="placas separadas por vírgula (em vez das aleatórias)")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
@@ -114,12 +128,17 @@ def main() -> None:
     for antigo in SAIDA.glob("folha*"):  # versões anteriores (inclusive a folha.html com o RodoSol)
         antigo.unlink()
 
+    if args.placas:
+        escolhidas = args.placas
+    else:  # em cada folha: em cima Mercosul, embaixo antiga
+        escolhidas = [(texto_aleatorio(rng, m), m) for _ in range(args.folhas) for m in (True, False)]
+
     linhas, paginas = [], []
-    for n in range(1, args.folhas + 1):
+    for inicio in range(0, len(escolhidas), 2):  # 2 placas por folha
+        n = len(paginas) + 1
         placas = []
-        for mercosul in (True, False):
+        for texto, mercosul in escolhidas[inicio:inicio + 2]:
             pid = len(linhas) + 1
-            texto = texto_aleatorio(rng, mercosul)
             placas.append((pid, texto, mercosul))
             linhas.append([pid, texto, "carro mercosur" if mercosul else "carro brazilian", f"folha_{n}.png"])
         paginas.append(folha(placas))
@@ -132,7 +151,7 @@ def main() -> None:
         w.writerow(["id", "texto", "tipo", "arquivo"])
         w.writerows(linhas)
 
-    for n in range(1, args.folhas + 1):
+    for n in range(1, len(paginas) + 1):
         print((SAIDA / f"folha_{n}.png").resolve())
     print((SAIDA / "gabarito.csv").resolve())
 
