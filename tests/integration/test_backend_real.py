@@ -38,8 +38,12 @@ def test_envio_real_e_idempotencia():
     client = BackendClient(URL, KEY)
     try:
         evento = _evento("ok")
-        assert client.send(evento) is False  # 201: criado
-        assert client.send(evento) is True  # 200: o backend já conhecia (duplicado)
+        assert client.send(evento).duplicado is False  # 201: criado
+        resposta = client.send(evento)
+        assert resposta.duplicado is True  # 200: o backend já conhecia (duplicado)
+        # backend com identificação (Back_park de 28/11 em diante); placa de teste não cadastrada
+        if resposta.identificacao is not None:
+            assert resposta.identificacao.placa == "ABC1D23"
     finally:
         client.close()
 

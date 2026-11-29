@@ -110,6 +110,8 @@ packaging==26.3
     #   pytest
     #   tensorflow
     #   wheel
+pillow==13.0.0
+    # via -r requirements-dev.txt
 pluggy==1.6.0
     # via pytest
 protobuf==7.36.2

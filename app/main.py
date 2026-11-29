@@ -120,4 +120,5 @@ def ready(response: Response) -> dict:
         "duplicates": worker.duplicates,
         "send_failures": worker.send_failures,
         "invalid_plates": worker.invalid_plates,
+        "registered_plates": worker.registered_plates,
     }

@@ -1,6 +1,6 @@
 # Contexto do projeto: Microserviço ALPR (reconhecimento de placas)
 
-> Arquivo de handoff para outra conversa do Claude. Descreve o que já foi construído, as decisões tomadas e o que falta. Baseado no estado dos arquivos do repositório até 06/11/2026 (seção 8 resume o que mudou nesta data). Os testes citados existem; a contagem de testes passando está na seção 8 e foi reportada pela execução do usuário/agente, não reverificada aqui. **Para retomar, ler as últimas seções: a mais recente é a 25 (23/11/2026).**
+> Arquivo de handoff para outra conversa do Claude. Descreve o que já foi construído, as decisões tomadas e o que falta. Baseado no estado dos arquivos do repositório até 06/11/2026 (seção 8 resume o que mudou nesta data). Os testes citados existem; a contagem de testes passando está na seção 8 e foi reportada pela execução do usuário/agente, não reverificada aqui. **Para retomar, ler as últimas seções: a mais recente é a 26 (28/11/2026).**
 
 ## 1. Objetivo e fronteira
 
@@ -649,3 +649,40 @@ Escrito em 13/11/2026. Estado: o serviço já usa o OCR pronto **fast-plate-ocr 
 1. Obter a URL real da API e cadastrar `ALPR_API_KEY` no App Service.
 2. Rodar `tests/integration/test_backend_real.py` contra ela (`E2E_BACKEND_URL`, `E2E_BACKEND_API_KEY`). Grava no banco compartilhado (Neon) com `eventId` de teste e apaga no fim: só com autorização.
 3. Decidir onde o microsserviço roda; depois Dockerfile/deploy.
+
+
+## 26. Registro de 28/11/2026 (casa): a câmera reconhece placas cadastradas e conversa com a API (demonstração)
+**Repos atualizados** (`git pull`): Back_park e Front_Park sem conflito. No alpr_park o pull deu conflito porque o commit local `cf544b3` tinha sido reescrito no remoto como `df21830` (conteúdo idêntico, diff vazio); resolvido com `git merge --abort` + `git rebase origin/main`, que descartou a cópia local.
+
+**Hospedagem conferida**: API no Azure App Service `apit13-tecin` (`https://apit13-tecin-dne5h7gydzbvgzhn.centralus-01.azurewebsites.net`, HTTP 200); site no Cloudflare Workers (`https://front-park.felipesantosten.workers.dev`, HTTP 200). O bloqueio 1 da seção 25 (DNS) está resolvido: era a URL com sufixo único. O bloqueio 2 também: `POST /eventos-alpr` sem chave dá **401** (com a chave ausente no servidor seria 503), então a `ALPR_API_KEY` está no App Service. No fim do dia o usuário trouxe o valor e ele foi conferido (ver "Chave da Azure conferida" abaixo).
+
+**Objetivo**: demonstração para o Senac sem câmera de rede: webcam + placas impressas -> API -> resposta de "placa cadastrada?" na tela e no site do vigilante. Câmera de rede no estacionamento só se o projeto for aprovado.
+
+**Feito (decisão de negócio no backend, a câmera só lê e mostra)**
+- Back_park: `identificarPlaca` (funcionário / funcionário inativo / visita ou reserva de hoje / visitante sem reserva / não cadastrada; placa antiga = Mercosul convertida; "hoje" no fuso de São Paulo). `POST /eventos-alpr` devolve `identificacao`; novo `GET /eventos-alpr` (login vigilante/admin, RBAC `eventosalpr` só leitura). Sem mudança de schema/banco.
+- Front_Park: painel "Leituras da câmera" na tela do vigilante (`js/pages/vigilante/alpr.js`), atualiza a cada 10 s (limite da API é por IP e o Senac sai por um IP só), toast na leitura nova, para de consultar em 403/404.
+- alpr_park: `RespostaBackend`/`Identificacao` em `app/schemas/events.py` (tolerante a backend antigo); `BackendClient.send` devolve a resposta em vez de `bool`; worker conta `registered_plates` e loga só o final da placa; `RecognitionPipeline.step()`/`finish()` (o `process_stream` usa os dois); `experiments/demo_portaria.py` (janela com a resposta da API, envio em thread); `folha_placas.py --placas` (imprime as placas cadastradas); roteiro em `docs/demo.md`.
+- Correções de ambiente: `requirements.lock` não tinha o `pillow` que o `requirements-dev.txt` pedia (regenerado; só entrou `pillow==13.0.0`). O `fast-plate-ocr` instala `opencv-python-headless`, que sobrescrevia o OpenCV com janela (`cv2.imshow` falhava); o `iniciar.py` agora reinstala o `opencv-python` do lock depois do sync.
+
+**Verificado (nada no Neon; banco Postgres descartável local, porta 55432, schema por `prisma db init`)**
+- Back_park: `tsc` ok; `npm test` 19/19 contra o banco local (inclui os testes novos e os antigos de CORS/RBAC). Obs.: `npm ci` falha porque o `package-lock.json` está fora de sincronia com o `package.json` (`@emnapi/*`); usei `npm install` e devolvi o lock.
+- alpr_park: 201 passed, 2 skipped; os 2 ponta a ponta (`test_backend_real.py`) passaram contra a API local.
+- Demo com detector + OCR reais num vídeo sintético das placas impressas, contra a API local: as 6 placas lidas e classificadas certo (funcionário, antiga=Mercosul, inativo, visita, sem reserva, não cadastrada).
+- Site local (Vite -> API local) logado como vigilante: o painel lista as leituras e mostrou sozinho uma leitura nova em ~10 s, sem erro no console. Front: build ok; `npm test` 24/28, as mesmas 4 falhas de antes das mudanças (não relacionadas).
+
+**Chave da Azure conferida (28/11, fim do dia)**
+- O usuário trouxe o valor da `ALPR_API_KEY` (hospedagem feita pelo Felipe). Teste **sem gravar no banco**: `POST /eventos-alpr` na Azure com a chave e corpo `{}` respondeu **400** (erros de validação do corpo), e com uma letra trocada na chave, **401** "Chave de API inválida". A chave é checada antes do corpo, então 400 = chave aceita. É o mesmo valor do App Service.
+- O valor **não** foi gravado em nenhum arquivo (nem versionado nem `.env`); vai no `.env` do notebook da demo como `BACKEND_API_KEY`.
+- A API na Azure ainda roda o código **antigo**: aceita o evento, mas não devolve `identificacao` e não tem `GET /eventos-alpr` (o painel do site fica "indisponível" e a demo mostra "não devolveu identificação") até o deploy do Back_park.
+
+**Documentação atualizada neste repo**: README (introdução, OpenCV, contrato com `identificacao`, seção da Azure com a chave conferida e o jeito de testar uma chave sem gravar, seção da demonstração), `docs/demo.md` (roteiro completo: preparação, cadastro das placas, impressão, apresentação, problemas comuns, ensaio local sem a Azure, câmera de rede no futuro), `.env.example` (URL da Azure e de onde vem a chave). Também: `Back_park/README.md` (rotas e tabela de situações) e `Front_Park/README.md` (painel do vigilante).
+
+**Estado do git em 28/11**: as mudanças dos três repos estão **sem commit**, na `main` local de cada um. O usuário decide commit/PR; o merge na `main` do Back_park dispara o deploy na Azure.
+
+**Não verificado**: a demo contra a Azure (depende do deploy) e com a webcam (nenhuma webcam usada nesta sessão). O teste ponta a ponta contra a Azure grava no Neon: só com autorização.
+
+**Próximos passos (segunda, 30/11)**
+1. Commit em branch + PR nos três repos; publicar Back_park (merge na `main` = deploy na Azure) e Front_Park (Cloudflare). Depois do deploy, conferir: `GET /eventos-alpr` sem login dá 401 "Token não fornecido" (antes do deploy dava 401 "Chave de API inválida").
+2. No notebook da demo: `.env` com `BACKEND_URL` da Azure e `BACKEND_API_KEY` (valor já conferido), `RECOGNITION_MODE=fpo`, `OCR_MIN_CONFIDENCE=0.97`, modelos em `models/`, `python iniciar.py`.
+3. Cadastrar pelo site os veículos/visita da tabela do `docs/demo.md`, imprimir as placas e ensaiar com a webcam.
+4. Rodar `tests/integration/test_backend_real.py` contra a Azure (grava `teste-e2e-*` no Neon; apagar depois, só com autorização).

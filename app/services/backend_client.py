@@ -4,7 +4,7 @@ from collections.abc import Callable
 
 import httpx
 
-from app.schemas.events import PlateEvent
+from app.schemas.events import PlateEvent, RespostaBackend
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +66,9 @@ class BackendClient:
             transport=transport,
         )
 
-    def send(self, event: PlateEvent) -> bool:
-        """Envia o evento. Devolve True se o backend já o conhecia (duplicado)."""
+    def send(self, event: PlateEvent) -> RespostaBackend:
+        """Envia o evento. Devolve a resposta: `duplicado` (o backend já o conhecia) e,
+        se o backend souber, a `identificacao` da placa no cadastro."""
         payload = event.to_payload()  # o mesmo eventId vai em todas as tentativas
         reason = "nenhuma tentativa"
         retry_after: float | None = None
@@ -79,7 +80,11 @@ class BackendClient:
                 retry_after = None
             else:
                 if resp.status_code in (200, 201):
-                    return bool(resp.json().get("duplicado", False))
+                    try:
+                        corpo = resp.json()
+                    except ValueError:  # corpo vazio/não JSON: o evento foi aceito mesmo assim
+                        corpo = {}
+                    return RespostaBackend.from_json(corpo)
                 if not _retryable(resp.status_code):
                     raise BackendRejected(f"HTTP {resp.status_code}: {resp.text[:200]}")
                 reason = f"HTTP {resp.status_code}"

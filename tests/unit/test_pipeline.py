@@ -168,3 +168,26 @@ def test_stream_com_votacao_nao_perde_o_veiculo_no_fim_do_video():
     )
     # 2 quadros: nem juntou 5 leituras nem ficou 5 quadros sem ver; sai no flush do fim
     assert [o.plate_text for o in pipeline.process_stream([frame()] * 2)] == ["ABC1D23"]
+
+
+def test_step_devolve_leituras_do_quadro_e_so_depois_a_votada():
+    # usado pela demo com janela: desenha as leituras de cada quadro e envia só a votada
+    from app.services.voter import PlateVoter
+
+    pipeline = RecognitionPipeline(
+        FakePlateDetector([deteccao(0.9)]),
+        FakePlateReader(PlateReading("ABC1D23", 0.9)),
+        camera_id="portaria-1",
+        min_confidence=0.6,
+        deduplicator=Deduplicator(60),
+        voter=PlateVoter(max_reads=2, gap_frames=5),
+    )
+    agora = datetime.now(timezone.utc)
+    leituras, prontas = pipeline.step(frame(), agora)
+    assert len(leituras) == 1 and prontas == []  # 1 leitura: ainda votando
+    leituras, prontas = pipeline.step(frame(), agora)
+    assert [o.plate_text for o in prontas] == ["ABC1D23"]  # 2 leituras: votou
+    for _ in range(3):  # o mesmo veículo continua na frente da câmera: o deduplicador barra
+        _, prontas = pipeline.step(frame(), agora)
+        assert prontas == []
+    assert pipeline.finish() == []

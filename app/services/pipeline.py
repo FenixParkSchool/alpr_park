@@ -81,16 +81,28 @@ class RecognitionPipeline:
         """
         for frame in frames:
             # Instante em que o frame chegou ao pipeline, antes da inferência demorada.
-            captured_at = datetime.now(timezone.utc)
-            observacoes = self.process_frame(frame, captured_at)
-            if self._voter is not None:
-                # chamado em TODO quadro, mesmo sem leitura: é assim que o grupo percebe
-                # que o veículo saiu
-                observacoes = self._voter.push_frame(observacoes)
-            yield from self._sem_repetidas(observacoes)
-        if self._voter is not None:
-            # fim do vídeo ou câmera parada: não perder o veículo que ainda estava em votação
-            yield from self._sem_repetidas(self._voter.flush())
+            _, prontas = self.step(frame, datetime.now(timezone.utc))
+            yield from prontas
+        yield from self.finish()
+
+    def step(
+        self, frame: np.ndarray, captured_at: datetime
+    ) -> tuple[list[PlateObservation], list[PlateObservation]]:
+        """Um quadro do stream. Devolve (leituras deste quadro, observações prontas para enviar).
+
+        As leituras servem para desenhar na tela (demo); as prontas já passaram pela votação e
+        pela deduplicação. Chamar em TODO quadro, mesmo sem placa: é assim que a votação
+        percebe que o veículo saiu.
+        """
+        leituras = self.process_frame(frame, captured_at)
+        votadas = self._voter.push_frame(leituras) if self._voter is not None else leituras
+        return leituras, list(self._sem_repetidas(votadas))
+
+    def finish(self) -> list[PlateObservation]:
+        """Fim do vídeo ou câmera parada: não perder o veículo que ainda estava em votação."""
+        if self._voter is None:
+            return []
+        return list(self._sem_repetidas(self._voter.flush()))
 
     def _sem_repetidas(self, observacoes: list[PlateObservation]) -> Iterator[PlateObservation]:
         for observacao in observacoes:
