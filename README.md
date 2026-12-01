@@ -124,8 +124,11 @@ Passo a passo completo (preparação, montagem, roteiro de apresentação, probl
 ```
 .venv\Scripts\python.exe -m experiments.folha_placas --placas SNC1A23,FNX4B56,PRK7C89,SNC2A24,XYZ9H87   # imprimir as placas cadastradas no site
 .venv\Scripts\python.exe -m experiments.demo_portaria 0 --dshow --largura 1280 --altura 720              # webcam -> API -> resposta na tela
+.venv\Scripts\python.exe -m experiments.demo_portaria 0 --dshow --largura 1280 --altura 720 --stream --sem-janela   # vídeo e resposta dentro do site
 ```
 A webcam fica no notebook; o programa lê a placa, envia para a API na Azure e mostra a resposta (verde autorizado, âmbar cadastrada sem autorização, vermelho não cadastrada). A mesma leitura aparece no site, na tela do vigilante, no painel "Leituras da câmera".
+
+Com `--stream`, o vídeo e o status também ficam em `http://127.0.0.1:8765` (`experiments/transmissao.py`: `/video.mjpg` e `/status.json`, só no próprio notebook). A tela do vigilante aberta com `?camera=local` mostra o painel "Câmera ao vivo": o vídeo, a resposta da API e a prova de que ela gravou a leitura, pelo `idEventoAlpr` que o POST devolve (`RespostaBackend.id_evento_alpr`) e que o site confere no `GET /eventos-alpr`. Use `--porta`/`--origem` para trocar a porta ou as origens liberadas no CORS.
 
 ## Políticas
 - **Perda de eventos:** se o backend rejeitar ou ficar indisponível após as tentativas, o evento é logado e **descartado**; não há fila nem banco. O worker continua.

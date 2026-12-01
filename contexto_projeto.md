@@ -712,6 +712,15 @@ Plano completo em `parkschool/PLANO-camera-ao-vivo.md` (fora dos repos). Ideia: 
 
 **Front_Park (repo da equipe)**: branch `feat/camera-ao-vivo` com push (commit `a3647fc`), **sem PR**: o usuário abre. Painel "Câmera ao vivo" (`js/pages/vigilante/camera-ao-vivo.js` + `camera-prova.js`, com as funções puras `montarProva`/`portaDaCamera` testadas), CSP de `public/_headers` liberando `http://127.0.0.1:8765` em `img-src`/`connect-src`, e destaque do evento no painel "Leituras da câmera". `npm test`: os testes novos passam; as 4 falhas são as mesmas da `main` (admin.css, Font Awesome no login, login/sessão).
 
+**Git (regras combinadas em 01/12)**
+- alpr_park: o usuário é o único responsável; commit e push direto na `main` (`85a3102` código, `d9cb5d4` e o seguinte: docs/contexto).
+- Front_Park e Back_park são da equipe: commit numa branch separada e push; **o usuário abre o PR**.
+- Commits só com a identidade do usuário, sem a linha `Co-Authored-By` do Claude. O commit do Front saiu com ela por engano e foi refeito (`git commit --amend` + `push --force-with-lease` só na branch `feat/camera-ao-vivo`): o hash passou de `bbf170a` para `a3647fc`.
+
+**Documentação**: README (resumo da demo com `--stream` e o painel "Câmera ao vivo") e `docs/demo.md` (seções 1, 4.1, 4.2, 4.3 e 5). No Front_Park, a seção "Câmera ao vivo (demo da portaria)" do README.
+
+**Estado das máquinas**: a `.venv` do alpr_park no notebook do Senac foi criada nesta noite só para os testes (Python 3.14, sem TensorFlow nem `fast_plate_ocr`, com `opencv-python-headless`). Não serve para rodar a demo; em casa, usar a `.venv` completa.
+
 **Não verificado (nenhuma webcam nem a demo rodando nesta máquina)**: `demo_portaria --stream` de verdade (precisa dos modelos/TF), o painel no navegador e a CSP no site publicado. `demo_portaria.py` só foi compilado.
 
 **Próximos passos (em casa)**

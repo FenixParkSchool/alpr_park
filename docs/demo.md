@@ -178,13 +178,14 @@ Faça pelo menos um ensaio no mesmo lugar e com a mesma luz da apresentação, s
 ### 4.2 Mostrando as placas
 - Segure a folha **parada**, de frente, a ~40-80 cm da webcam. A placa deve ocupar ~15-30% da largura da imagem (no teste de 18/11, leituras certas com a placa entre ~130 e ~370 px de largura em 1280x720).
 - Uma **caixa branca** com o texto aparece em volta da placa quando ela é lida. Depois de ~3 leituras (~1 s), a placa é **enviada** e a faixa de baixo fica **azul** ("consultando..."), depois verde, âmbar ou vermelha com a resposta. O histórico das últimas fica logo acima.
-- Em até 10 s a leitura aparece no **site**, no painel "Leituras da câmera", com um aviso no canto.
+- No painel **"Câmera ao vivo"** do site (com `--stream`), o card muda na hora: azul "consultando", depois a cor da resposta, com a linha **"✓ API recebeu · evento #id gravado às ..."** quando o evento é encontrado no banco. O mesmo evento pisca no painel "Leituras da câmera".
+- Sem `--stream` (ou sem `?camera=local`), a leitura aparece no painel "Leituras da câmera" em até 10 s, com um aviso no canto.
 - A **mesma placa** só é enviada de novo depois de **10 s** (`--repetir-apos`), para não repetir enquanto a folha continua na frente da câmera. Para mostrar de novo, tire a folha e espere.
-- Teclas: `s` salva o quadro em `experiments/webcam/`; `q`, Esc ou o X da janela fecham.
+- Teclas (só com a janela do OpenCV): `s` salva o quadro em `experiments/webcam/`; `q`, Esc ou o X da janela fecham. Com `--sem-janela`, Ctrl+C no terminal encerra.
 
 ### 4.3 Roteiro sugerido (5 min)
 1. **Contexto**: a portaria hoje confere tudo na mão; a ideia é a câmera ler a placa e o sistema dizer quem é.
-2. **Funcionário** (`SNC1A23`): verde, com nome e carro. Mostre que chegou no site.
+2. **Funcionário** (`SNC1A23`): verde, com nome e carro. Aponte a linha "✓ API recebeu · evento #id gravado": a leitura foi gravada no banco, não é só a tela da câmera.
 3. **Visita do dia** (`FNX4B56`): verde, com a vaga e o horário da reserva feita pelo site.
 4. **Visitante sem reserva** (`PRK7C89`): âmbar. A câmera não barra ninguém: avisa o vigilante, que decide.
 5. **Placa antiga** (`SNC2A24` impressa, `SNC2024` cadastrada): o sistema entende a conversão para Mercosul.
