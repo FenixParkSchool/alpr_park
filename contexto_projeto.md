@@ -1,6 +1,6 @@
 # Contexto do projeto: Microserviço ALPR (reconhecimento de placas)
 
-> Arquivo de handoff para outra conversa do Claude. Descreve o que já foi construído, as decisões tomadas e o que falta. Baseado no estado dos arquivos do repositório até 06/11/2026 (seção 8 resume o que mudou nesta data). Os testes citados existem; a contagem de testes passando está na seção 8 e foi reportada pela execução do usuário/agente, não reverificada aqui. **Para retomar, ler as últimas seções: a mais recente é a 27 (28/11/2026, noite).**
+> Arquivo de handoff para outra conversa do Claude. Descreve o que já foi construído, as decisões tomadas e o que falta. Baseado no estado dos arquivos do repositório até 06/11/2026 (seção 8 resume o que mudou nesta data). Os testes citados existem; a contagem de testes passando está na seção 8 e foi reportada pela execução do usuário/agente, não reverificada aqui. **Para retomar, ler as últimas seções: a mais recente é a 28 (01/12/2026, noite).**
 
 ## 1. Objetivo e fronteira
 
@@ -699,3 +699,23 @@ Escrito em 13/11/2026. Estado: o serviço já usa o OCR pronto **fast-plate-ocr 
 **Guia da demonstração com câmera USB**: `docs/demo.md` reescrito como guia passo a passo (como funciona, o que precisa, preparação com `.env`/modelos/teste da câmera/teste da chave sem gravar, cadastro e impressão das placas, montagem no dia, roteiro de 5 min, problemas comuns, plano B local sem internet, demo × projeto final com câmera de rede, limpeza depois). Comando recomendado (igual ao teste de 18/11 com a C920e): `demo_portaria 0 --dshow --largura 1280 --altura 720`, com `FPO_MODEL=models/ocr_fpo_br.onnx` e `OCR_MIN_CONFIDENCE=0.97` no `.env`.
 
 **Ainda não feito**: a demo com webcam contra a Azure (nenhuma webcam nesta máquina; o caminho completo só foi testado com vídeo e API local) e o ensaio no local da apresentação.
+
+## 28. Registro de 01/12/2026 (Senac, noite): câmera ao vivo dentro do site (código pronto, falta testar)
+Plano completo em `parkschool/PLANO-camera-ao-vivo.md` (fora dos repos). Ideia: a tela do vigilante, aberta com `?camera=local`, mostra o vídeo da webcam e prova que a API gravou a leitura (`idEventoAlpr` conferido no `GET /eventos-alpr`). A webcam continua sendo lida só pelo Python; o navegador nunca usa `getUserMedia`.
+
+**Feito neste repo (commit direto na `main`, autorizado pelo usuário)**
+- `app/schemas/events.py`: `RespostaBackend.id_evento_alpr` (lê `idEventoAlpr` do POST; `None` se faltar ou não for int). Testes novos em `tests/unit/test_backend_client.py`.
+- `experiments/transmissao.py` (novo): `Transmissao(porta, origens)`, `ThreadingHTTPServer` só em `127.0.0.1`. `GET /video.mjpg` (MJPEG, no máximo ~15 quadros/s por cliente) e `GET /status.json` (`no-store`), CORS só para as origens do site, `OPTIONS` com `Access-Control-Allow-Private-Network`. No Windows **sem** `SO_REUSEADDR`, para que uma porta ocupada dê erro em vez de duas demos na mesma porta. Testes em `tests/unit/test_transmissao.py` (7).
+- `experiments/demo_portaria.py`: `--stream`, `--porta` (8765), `--origem` (repetível). `Resultado` ganhou `seq`, `id_evento` e `como_dict()` (formato do `ultimo` no status). Com `--stream --sem-janela`, não abre janela e o vídeo vai só para o site.
+- `docs/demo.md`: diagrama, passo 7 da seção 1, montagem na 4.1 com `--stream` e o aviso de rede local do Chrome, linhas novas em "Problemas comuns".
+- Testes: `test_transmissao.py` e `test_backend_client.py` passam (29). Suíte completa: 201 passaram; as 3 falhas e o erro de coleta são de módulos ausentes (TensorFlow e `fast_plate_ocr`), porque a `.venv` desta máquina do Senac foi criada às pressas só com o básico (Python 3.14, sem TF). Em casa, rodar a suíte completa na `.venv` de verdade.
+
+**Front_Park (repo da equipe)**: branch `feat/camera-ao-vivo` com push (commit `bbf170a`), **sem PR**: o usuário abre. Painel "Câmera ao vivo" (`js/pages/vigilante/camera-ao-vivo.js` + `camera-prova.js`, com as funções puras `montarProva`/`portaDaCamera` testadas), CSP de `public/_headers` liberando `http://127.0.0.1:8765` em `img-src`/`connect-src`, e destaque do evento no painel "Leituras da câmera". `npm test`: os testes novos passam; as 4 falhas são as mesmas da `main` (admin.css, Font Awesome no login, login/sessão).
+
+**Não verificado (nenhuma webcam nem a demo rodando nesta máquina)**: `demo_portaria --stream` de verdade (precisa dos modelos/TF), o painel no navegador e a CSP no site publicado. `demo_portaria.py` só foi compilado.
+
+**Próximos passos (em casa)**
+1. Rodar a suíte completa do alpr_park na `.venv` com TF.
+2. Validação manual da seção 3 do plano: `demo_portaria video.mp4 --stream --sem-janela` + `npx vite` no Front_Park (branch `feat/camera-ao-vivo`) + `http://localhost:5173/pages/tela-vigilante.html?camera=local`. Testar também `http://127.0.0.1:8765/video.mjpg` e `/status.json` direto no navegador.
+3. Abrir o PR do Front_Park; depois do merge e do deploy no Cloudflare, conferir a CSP e o aviso de rede local no site publicado.
+4. Ensaiar com a webcam USB.

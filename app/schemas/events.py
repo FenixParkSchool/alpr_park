@@ -70,6 +70,8 @@ class RespostaBackend(BaseModel):
     duplicado: bool = False
     # None = backend sem identificação (versão antiga) ou identificação em formato inesperado
     identificacao: Identificacao | None = None
+    # id do evento gravado no banco (idEventoAlpr); None = backend antigo, sem o campo
+    id_evento_alpr: int | None = None
 
     @classmethod
     def from_json(cls, data: object) -> "RespostaBackend":
@@ -80,4 +82,7 @@ class RespostaBackend(BaseModel):
             ident = Identificacao.model_validate(data["identificacao"]) if data.get("identificacao") else None
         except ValidationError:
             ident = None  # o evento foi aceito; só não dá para mostrar a identificação
-        return cls(duplicado=duplicado, identificacao=ident)
+        id_evento = data.get("idEventoAlpr")
+        if not isinstance(id_evento, int) or isinstance(id_evento, bool):
+            id_evento = None
+        return cls(duplicado=duplicado, identificacao=ident, id_evento_alpr=id_evento)

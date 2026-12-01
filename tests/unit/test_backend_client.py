@@ -83,6 +83,17 @@ def test_backend_sem_identificacao_valida_nao_quebra(corpo):
     assert resposta.identificacao is None and resposta.duplicado is False
 
 
+def test_le_o_id_do_evento_gravado():
+    c, _ = _client(lambda r: httpx.Response(201, json={"duplicado": False, "idEventoAlpr": 123}))
+    assert c.send(_event()).id_evento_alpr == 123
+
+
+@pytest.mark.parametrize("corpo", [{"duplicado": False}, {"idEventoAlpr": "123"}, {"idEventoAlpr": True}])
+def test_id_do_evento_ausente_ou_invalido_vira_none(corpo):
+    c, _ = _client(lambda r: httpx.Response(201, json=corpo))
+    assert c.send(_event()).id_evento_alpr is None
+
+
 def test_201_sem_corpo_json():
     c, _ = _client(lambda r: httpx.Response(201, text=""))
     assert c.send(_event()).identificacao is None

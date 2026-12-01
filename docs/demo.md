@@ -21,6 +21,10 @@ Como apresentar o reconhecimento de placas do ParkSchool **sem câmera de rede**
                           v  |                        v
                   janela da demo:              site, tela do vigilante:
                   faixa verde/âmbar/vermelha   painel "Leituras da câmera"
+                          |                           ^
+                          | --stream: vídeo + status  |
+                          +-- http://127.0.0.1:8765 --+ painel "Câmera ao vivo"
+                              (só no notebook)          (?camera=local)
 ```
 
 1. A **webcam** fica ligada no notebook por USB. Ela não fala com a internet: quem lê as imagens é o programa `alpr_park`, rodando no notebook.
@@ -29,6 +33,7 @@ Como apresentar o reconhecimento de placas do ParkSchool **sem câmera de rede**
 4. A API grava a leitura e **procura a placa no banco**: veículo de funcionário? visita com reserva hoje? visitante sem reserva? Responde com a **situação** e uma mensagem.
 5. A **janela da demo** mostra a resposta na hora (faixa colorida embaixo).
 6. O **site** (tela do vigilante) mostra a mesma leitura no painel "Leituras da câmera" em até 10 s.
+7. Com `--stream`, o programa também publica o **vídeo e o status** em `http://127.0.0.1:8765` (só no próprio notebook). A tela do vigilante aberta com `?camera=local` mostra o painel **"Câmera ao vivo"**: o vídeo, a resposta da API e a prova de que ela gravou a leitura ("✓ API recebeu · evento #123 gravado..."). O site confere esse id no `GET /eventos-alpr` e destaca o evento no painel "Leituras da câmera".
 
 Quem decide é o **sistema** (cadastro e reservas no banco), não a câmera. Por isso, cadastrar ou apagar um veículo no site muda a resposta da próxima leitura.
 
@@ -159,13 +164,16 @@ Faça pelo menos um ensaio no mesmo lugar e com a mesma luz da apresentação, s
 ### 4.1 Montagem (10 min)
 1. Ligue a webcam no notebook e firme-a apontando para onde a pessoa vai segurar a folha, **de frente**, na altura da placa.
 2. Luz: evite janela ou lâmpada **atrás** da folha (contraluz) e reflexo direto no papel.
-3. Conecte à internet e abra o site: entre como **vigilante** e deixe a tela do vigilante aberta (painel "Leituras da câmera" à direita).
-4. Abra o PowerShell na pasta `alpr_park` e rode:
+3. Abra o PowerShell na pasta `alpr_park` e rode:
    ```
-   .venv\Scripts\python.exe -m experiments.demo_portaria 0 --dshow --largura 1280 --altura 720
+   .venv\Scripts\python.exe -m experiments.demo_portaria 0 --dshow --largura 1280 --altura 720 --stream --sem-janela
    ```
-   Na 1ª vez, os modelos levam até ~1 min para carregar. Abre a janela "ParkSchool - portaria".
-5. Se tiver projetor: janela da demo de um lado e site do vigilante do outro.
+   Na 1ª vez, os modelos levam até ~1 min para carregar. O terminal mostra `Vídeo no site: abra tela-vigilante.html?camera=local`. Ctrl+C encerra.
+   Sem `--sem-janela`, a janela "ParkSchool - portaria" do OpenCV também abre (reserva, caso o site falhe).
+4. Conecte à internet e abra o site: entre como **vigilante** e abra a tela do vigilante **com o parâmetro**: `https://front-park.felipesantosten.workers.dev/pages/tela-vigilante.html?camera=local`. O painel "Câmera ao vivo" aparece em cima, com largura total.
+   - Na 1ª vez, o Chrome pode pedir para o site **"acessar apps e serviços neste dispositivo"** (rede local). Clique em **Permitir**. Com o site local (`npx vite`, `http://localhost:5173/...`), esse aviso não aparece.
+   - Sem `?camera=local`, o painel não aparece e o site nunca acessa o notebook: é assim que o vigilante de verdade usa.
+5. Se tiver projetor: a tela do vigilante sozinha já mostra o vídeo e a resposta.
 
 ### 4.2 Mostrando as placas
 - Segure a folha **parada**, de frente, a ~40-80 cm da webcam. A placa deve ocupar ~15-30% da largura da imagem (no teste de 18/11, leituras certas com a placa entre ~130 e ~370 px de largura em 1280x720).
@@ -203,6 +211,9 @@ Faça pelo menos um ensaio no mesmo lugar e com a mesma luz da apresentação, s
 | Verde/vermelho "errado" | cadastro diferente do esperado | conferir no site a placa, o funcionário (ativo?) e a **data** da reserva |
 | A leitura não aparece no site | o painel atualiza a cada 10 s; perfil sem acesso | esperar; entrar como vigilante ou admin |
 | Site diz "Leituras da câmera indisponíveis" | API antiga, ou erro de permissão | conferir o deploy do Back_park e o perfil |
+| Painel "Câmera ao vivo" diz "câmera desconectada" | a demo não está rodando, sem `--stream`, porta diferente, ou a permissão de rede local foi negada | rodar com `--stream`; abrir `http://127.0.0.1:8765/status.json` no navegador para testar; liberar a permissão no cadeado da barra de endereço |
+| `Porta 8765 ocupada` | outra demo aberta | fechar a outra, ou `--porta 8766` + `?camera=local:8766` (só no site local: a CSP do site publicado libera só a 8765) |
+| Painel "Câmera ao vivo" não aparece | faltou `?camera=local` na URL | acrescentar o parâmetro |
 | "Muitas tentativas" (429) | limite da API: 300 req / 15 min **por IP**; no Senac todos saem pelo mesmo IP | fechar abas do site sem uso; esperar alguns minutos |
 
 ---

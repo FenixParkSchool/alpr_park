@@ -4,6 +4,8 @@ Feito para apresentar o projeto sem câmera de rede: a webcam do notebook lê pl
 (experiments/folha_placas.py --placas ...), cada leitura votada vai para o POST /eventos-alpr e a
 janela mostra o que o sistema respondeu: funcionário, visita com reserva, não cadastrada...
 A mesma leitura também aparece na tela do vigilante do site (painel "Leituras da câmera").
+Com --stream, o vídeo e o status também vão para o site: tela-vigilante.html?camera=local mostra a
+câmera ao vivo e confere no banco o evento que a API gravou (experiments/transmissao.py).
 
 Usa o mesmo caminho do serviço (app/main.py): detector + OCR do modo fpo, limiares, votação
 entre quadros, deduplicação e BackendClient. Só a janela e o envio em segundo plano são daqui.
@@ -13,6 +15,8 @@ Uso (com BACKEND_URL e BACKEND_API_KEY no .env):
   .venv\\Scripts\\python.exe -m experiments.demo_portaria 1 --dshow --largura 1280 --altura 720
   .venv\\Scripts\\python.exe -m experiments.demo_portaria --backend-url http://localhost:3000
   .venv\\Scripts\\python.exe -m experiments.demo_portaria video.mp4 --sem-janela   (teste sem tela)
+  .venv\\Scripts\\python.exe -m experiments.demo_portaria 0 --dshow --largura 1280 --altura 720 --stream --sem-janela
+      (vídeo só no site: abra tela-vigilante.html?camera=local; Ctrl+C encerra)
 Teclas: q/Esc (ou o X da janela) sai, s salva o quadro em experiments/webcam/.
 
 Mostra a placa completa de propósito (ferramenta de demonstração; use placas impressas).
@@ -43,6 +47,7 @@ from app.services.backend_client import BackendClient, BackendError, BackendReje
 from app.services.deduplicator import Deduplicator
 from app.services.pipeline import RecognitionPipeline
 from app.services.voter import PlateVoter
+from experiments.transmissao import ORIGENS_PADRAO, Transmissao
 from experiments.webcam_placas import abrir_captura
 
 SAIDA = Path("experiments/webcam")
@@ -60,11 +65,29 @@ class Resultado:
 
     placa: str
     instante: datetime
+    seq: int  # cresce a cada envio: o site percebe leitura nova mesmo com a placa repetida
     pronto: bool = False
     autorizado: bool = False
     cadastrada: bool = False
     erro: bool = False
     mensagem: str = "consultando a API..."
+    id_evento: int | None = None  # idEventoAlpr gravado no banco (prova de que a API recebeu)
+
+    def como_dict(self) -> dict:
+        """Formato do campo `ultimo` do /status.json (camelCase, como o site espera)."""
+        pronto = self.pronto  # lido antes: a thread de envio marca `pronto` por último
+        return {
+            "seq": self.seq,
+            "placa": self.placa,
+            "instante": self.instante.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "pronto": pronto,
+            "erro": self.erro,
+            "titulo": self.titulo,
+            "mensagem": self.mensagem,
+            "autorizado": self.autorizado,
+            "cadastrada": self.cadastrada,
+            "idEventoAlpr": self.id_evento,
+        }
 
     @property
     def titulo(self) -> str:
@@ -90,7 +113,9 @@ class Resultado:
 def consultar(client: BackendClient, event: PlateEvent, r: Resultado) -> None:
     """Roda na thread de envio: a janela não trava esperando a rede (a Azure leva ~1-2 s)."""
     try:
-        ident = client.send(event).identificacao
+        resposta = client.send(event)
+        r.id_evento = resposta.id_evento_alpr
+        ident = resposta.identificacao
         if ident is None:
             r.mensagem = "A API gravou a leitura, mas não devolveu identificação (Back_park desatualizado?)"
             r.erro = True
@@ -171,7 +196,13 @@ def main() -> None:
                     help="limiar do OCR (padrão: OCR_MIN_CONFIDENCE do .env ou 0.97)")
     ap.add_argument("--repetir-apos", type=float, default=10.0,
                     help="segundos até a mesma placa poder ser enviada de novo (padrão 10)")
-    ap.add_argument("--sem-janela", action="store_true", help="sem janela: só o terminal (teste com vídeo)")
+    ap.add_argument("--sem-janela", action="store_true",
+                    help="sem janela do OpenCV (teste com vídeo, ou vídeo só no site com --stream)")
+    ap.add_argument("--stream", action="store_true",
+                    help="transmitir vídeo e status para o site (tela-vigilante.html?camera=local)")
+    ap.add_argument("--porta", type=int, default=8765, help="porta local da transmissão (padrão 8765)")
+    ap.add_argument("--origem", action="append",
+                    help="origem do site liberada no CORS (pode repetir; substitui as padrão)")
     args = ap.parse_args()
 
     if not cfg.backend_api_key.strip():
@@ -194,11 +225,20 @@ def main() -> None:
     host = urlparse(args.backend_url).netloc or args.backend_url
     print(f"API: {args.backend_url} | câmera {cfg.camera_id} | limiares det {cfg.min_confidence} ocr {args.ocr_min}")
 
+    transmissao = None
+    if args.stream:
+        try:
+            transmissao = Transmissao(args.porta, tuple(args.origem or ORIGENS_PADRAO))
+        except OSError:
+            sys.exit(f"Porta {args.porta} ocupada. Use --porta 8766 e abra o site com ?camera=local:8766.")
+        sufixo = "" if args.porta == 8765 else f":{args.porta}"
+        print(f"Vídeo no site: abra tela-vigilante.html?camera=local{sufixo} (servidor em {transmissao.url})")
+
     def enviar(obs: PlateObservation) -> None:
         placa = normalize_plate(obs.plate_text)
         if not placa.is_valid:  # mesmo filtro do worker: só Mercosul/antiga vão para a API
             return
-        r = Resultado(placa.text, obs.captured_at)
+        r = Resultado(placa.text, obs.captured_at, seq=len(enviadas) + 1)
         resultados.appendleft(r)
         enviadas.append(r)
         futuro = envios.submit(consultar, client, PlateEvent.from_observation(obs), r)
@@ -213,10 +253,21 @@ def main() -> None:
             leituras, prontas = pipeline.step(frame, datetime.now(timezone.utc))
             for obs in prontas:
                 enviar(obs)
-            if args.sem_janela:
+            if args.sem_janela and transmissao is None:
                 continue
             ms = (time.perf_counter() - inicio) * 1000
             vista = desenhar(frame, leituras, resultados, f"API {host}  ·  câmera {cfg.camera_id}  ·  {ms:.0f} ms/quadro")
+            if transmissao is not None:
+                transmissao.publicar_quadro(vista)
+                transmissao.publicar_status({
+                    "online": True,
+                    "cameraId": cfg.camera_id,
+                    "api": host,
+                    "enviadas": len(enviadas),
+                    "ultimo": resultados[0].como_dict() if resultados else None,
+                })
+            if args.sem_janela:
+                continue
             cv2.imshow(JANELA, vista)
             tecla = cv2.waitKey(1) & 0xFF
             if tecla in (ord("q"), 27) or cv2.getWindowProperty(JANELA, cv2.WND_PROP_VISIBLE) < 1:
@@ -235,6 +286,8 @@ def main() -> None:
         fonte_video.stop()
         fonte_video.close()
         envios.shutdown(wait=True)  # espera as respostas que ainda estão a caminho
+        if transmissao is not None:
+            transmissao.fechar()
         client.close()
         cv2.destroyAllWindows()
 
